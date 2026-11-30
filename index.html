@@ -113,6 +113,8 @@ button,input,select{font:inherit;color:inherit}
 .panel{overflow-y:auto;overflow-x:hidden;background:var(--surface);border-left:1px solid var(--line);padding-left:max(16px, env(safe-area-inset-left, 0px));padding-right:max(16px, env(safe-area-inset-right, 0px));padding-block:16px;display:flex;flex-direction:column;gap:24px}
 .sect{display:flex;flex-direction:column;gap:12px;min-width:0}
 #planCard{order:-1}
+.op-card{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line);border-radius:var(--r)}
+.op-card .sect-head b{font-weight:500}
 .panel.has-sel #selection{order:-2}
 .lbl.open{background:var(--surface-2);color:var(--muted);border-style:dashed}
 .sect-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
@@ -217,6 +219,7 @@ details.custom form{display:flex;flex-direction:column;gap:12px;padding:0 12px 1
   <aside class="panel" id="panel">
     <section class="sect" id="planCard" aria-label="AI 추천 설명" hidden></section>
     <section class="sect" id="roomSummary" aria-label="방 요약"></section>
+    <section class="sect" id="openingsSect" aria-label="문과 창문"></section>
     <section class="sect" id="selection" aria-label="선택한 가구"></section>
     <section class="sect" id="library" aria-labelledby="libTitle">
       <div class="sect-head"><h2 id="libTitle">가구 추가</h2><span class="muted" style="font-size:var(--fs-3)">가로×깊이×높이 cm</span></div>
@@ -556,6 +559,8 @@ function wallFrame(side){ const {w:W,d:D}=state.room;
   if(side==='w') return {o:[0,0],u:[0,1],n:[1,0],L:D};
   return {o:[W,0],u:[0,1],n:[-1,0],L:D}; }
 const pt=(f,u,t)=>[f.o[0]+f.u[0]*u+f.n[0]*t, f.o[1]+f.u[1]*u+f.n[1]*t];
+const openingMeshes=[]; // 문·창문을 끌어 옮길 때 잡는 대상
+const isFixture=(o)=>o.type==='outlet'||o.type==='switch';
 function wallBox(g,f,u,t,v,lenU,lenT,hgt,m,opts){ const [x,z]=pt(f,u,t); const along=f.u[0]!==0;
   const mesh=new THREE.Mesh(new THREE.BoxGeometry((along?lenU:lenT)*CM, hgt*CM, (along?lenT:lenU)*CM), m);
   mesh.position.copy(toScene(x,v,z)); mesh.receiveShadow=true; mesh.castShadow=!!(opts&&opts.cast); g.add(mesh); return mesh; }
@@ -568,10 +573,11 @@ function buildRoom(){
   const floor=new THREE.Mesh(new THREE.PlaneGeometry(W*CM, D*CM), new THREE.MeshStandardMaterial({map:tex, roughness:0.75}));
   floor.rotation.x=-Math.PI/2; floor.receiveShadow=true; roomGroup.add(floor);
   const slab=new THREE.Mesh(new THREE.BoxGeometry((W+2*T)*CM, 2*CM, (D+2*T)*CM), mat('#9a9690')); slab.position.y=-1.01*CM; roomGroup.add(slab);
-  const wc=R.wall||'#f3f2ee', wallM=new THREE.MeshStandardMaterial({color:wc, roughness:0.95, emissive:wc, emissiveIntensity:0.22}), trimM=mat('#fbfbf8'), glassM=mat('#9fc3dc','glass'), doorM=mat('#d4d1cb'), metalM=mat('#8d9298'), baseM=mat(shade(R.wall||'#f3f2ee',-0.08));
+  const wc=R.wall||'#f3f2ee', wallM=new THREE.MeshStandardMaterial({color:wc, roughness:0.95, emissive:wc, emissiveIntensity:0.22}), trimM=mat('#fbfbf8'), glassM=mat('#9fc3dc','glass'), doorM=mat('#d4d1cb'), metalM=mat('#8d9298'), plateM=mat('#fafaf7'), holeM=mat('#55585c'), baseM=mat(shade(R.wall||'#f3f2ee',-0.08));
+  openingMeshes.length=0;
   for(const side of ['n','s','w','e']){
     const f=wallFrame(side), L=f.L, g=new THREE.Group(); g.userData.side=side;
-    const ops=R.openings.filter(o=>o.wall===side).map(o=>{ const [a,b]=openingSpan(o,f); return {...o,a,b}; }).filter(o=>o.b-o.a>1).sort((p,q)=>p.a-q.a);
+    const ops=R.openings.filter(o=>o.wall===side&&!isFixture(o)).map(o=>{ const [a,b]=openingSpan(o,f); return {...o,a,b}; }).filter(o=>o.b-o.a>1).sort((p,q)=>p.a-q.a);
     let cur=-T; const baseSegs=[];
     for(const o of ops){ if(o.a>cur){ wallBox(g,f,(cur+o.a)/2,-T/2,H/2,o.a-cur,T,H,wallM); baseSegs.push([Math.max(cur,0),o.a]); }
       const sill=(o.type==='door'||o.type==='slide')?0:clamp(o.sill||0,0,H), top=Math.min(H, sill+(o.height||0)), mid=(o.a+o.b)/2, wd=o.b-o.a;
@@ -586,10 +592,17 @@ function buildRoom(){
       else { wallBox(g,f,mid,-2.5,top/2,wd-3,4,top-1,doorM);
         const hu = o.hinge==='end' ? o.a+8 : o.b-8; wallBox(g,f,hu,0.8,100,3,3,12,metalM);
         wallBox(g,f,o.a+2,-T/2,top/2,4,T+2,top,trimM); wallBox(g,f,o.b-2,-T/2,top/2,4,T+2,top,trimM); wallBox(g,f,mid,-T/2,top+2,wd,T+2,4,trimM); }
-      for(let k=n0;k<g.children.length;k++) g.children[k].userData.tallOnly=true;
+      for(let k=n0;k<g.children.length;k++){ g.children[k].userData.tallOnly=true; g.children[k].userData.openingId=o.id; openingMeshes.push(g.children[k]); }
       cur=Math.max(cur,o.b); }
     if(cur<L+T){ wallBox(g,f,(cur+L+T)/2,-T/2,H/2,L+T-cur,T,H,wallM); baseSegs.push([Math.max(cur,0),L]); }
     for(const [a,b] of baseSegs) if(b-a>1) wallBox(g,f,(a+b)/2,0.75,4,b-a,1.5,8,baseM);
+    // 콘센트·스위치: 벽 안쪽 면에 붙은 판
+    for(const o of R.openings.filter(o=>o.wall===side&&isFixture(o))){ const [a,b]=openingSpan(o,f), mid=(a+b)/2, wd=Math.max(b-a,4), hh=o.height||12, y0=clamp(o.sill||0,0,H-hh);
+      const n0=g.children.length;
+      wallBox(g,f,mid,0.7,y0+hh/2,wd,1.4,hh,plateM);
+      if(o.type==='outlet'){ for(const dx of (wd>=14?[-wd/4,wd/4]:[0])){ wallBox(g,f,mid+dx,1.5,y0+hh/2,3,0.4,3,holeM); } }
+      else wallBox(g,f,mid,1.5,y0+hh/2,Math.min(wd*0.5,4),0.6,hh*0.45,mat('#e3e3df'));
+      for(let k=n0;k<g.children.length;k++){ g.children[k].userData.tallOnly=true; g.children[k].userData.openingId=o.id; openingMeshes.push(g.children[k]); } }
     roomGroup.add(g); wallGroups.push(g);
   }
   // 문 열림 범위
@@ -597,7 +610,7 @@ function buildRoom(){
     const uh=o.hinge==='end'?b:a, e=o.hinge==='end'?-1:1, pts=[]; for(let i=0;i<=24;i++){ const th=i/24*Math.PI/2; pts.push(pt(f,uh+e*r*Math.cos(th), r*Math.sin(th))); }
     const hp=pt(f,uh,0), pos=[]; for(let i=0;i<24;i++){ for(const q of [hp,pts[i],pts[i+1]]){ const v=toScene(q[0],0.3,q[1]); pos.push(v.x,v.y,v.z); } }
     const geo=new THREE.BufferGeometry(); geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
-    roomGroup.add(new THREE.Mesh(geo, mat('#1f4fd1','zone')));
+    const zm=new THREE.Mesh(geo, mat('#1f4fd1','zone')); zm.userData.openingId=o.id; openingMeshes.push(zm); roomGroup.add(zm);
     const lg=new THREE.BufferGeometry().setFromPoints([toScene(hp[0],0.4,hp[1]), ...pts.map(q=>toScene(q[0],0.4,q[1])), toScene(hp[0],0.4,hp[1])]);
     roomGroup.add(new THREE.Line(lg, new THREE.LineDashedMaterial({color:0x1f4fd1, dashSize:0.04, gapSize:0.03, transparent:true, opacity:0.6})).computeLineDistances()); }
   // 격자 (50cm)
@@ -637,9 +650,10 @@ function bbox(P){ let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;
 function overlap(A,Bp,eps){ eps=eps==null?0.5:eps; for(const P of [A,Bp]) for(let i=0;i<P.length;i++){ const [x1,z1]=P[i], [x2,z2]=P[(i+1)%P.length]; let ax=z1-z2, az=x2-x1; const l=Math.hypot(ax,az)||1; ax/=l; az/=l;
   let a0=Infinity,a1=-Infinity,b0=Infinity,b1=-Infinity; for(const [x,z] of A){ const p=x*ax+z*az; a0=Math.min(a0,p); a1=Math.max(a1,p); } for(const [x,z] of Bp){ const p=x*ax+z*az; b0=Math.min(b0,p); b1=Math.max(b1,p); }
   if(a1-eps<=b0 || b1-eps<=a0) return false; } return true; }
-function zones(){ const doors=[], wins=[]; for(const o of state.room.openings){ const f=wallFrame(o.wall), [a,b]=openingSpan(o,f), r=b-a; if(r<=1) continue;
+function zones(){ const doors=[], wins=[], fix=[]; for(const o of state.room.openings){ const f=wallFrame(o.wall), [a,b]=openingSpan(o,f), r=b-a; if(r<=1) continue;
+  if(isFixture(o)){ fix.push({o,P:[pt(f,a,0),pt(f,b,0),pt(f,b,10),pt(f,a,10)]}); continue; }
   if(o.type==='door'){ const uh=o.hinge==='end'?b:a, e=o.hinge==='end'?-1:1; doors.push({o,P:[pt(f,uh,0),pt(f,uh+e*r,0),pt(f,uh+e*r,r),pt(f,uh,r)]}); }
-  else { const dep=o.type==='slide'?35:12; wins.push({o,P:[pt(f,a,0),pt(f,b,0),pt(f,b,dep),pt(f,a,dep)]}); } } return {doors,wins}; }
+  else { const dep=o.type==='slide'?35:12; wins.push({o,P:[pt(f,a,0),pt(f,b,0),pt(f,b,dep),pt(f,a,dep)]}); } } return {doors,wins,fix}; }
 function computeIssues(){
   const map=new Map(), add=(id,level,text)=>{ if(!map.has(id)) map.set(id,[]); map.get(id).push({level,text}); };
   const {w:W,d:D}=state.room, Z=zones(), polys=state.items.map(it=>({it,P:corners(it)}));
@@ -648,7 +662,9 @@ function computeIssues(){
     if(isFlat(it)) continue;
     if((it.elev||0)<200 && Z.doors.some(z=>overlap(P,z.P))) add(it.id,'danger','문이 열리는 자리를 막음');
     for(const w of Z.wins){ const slide=w.o.type==='slide', sill=slide?0:(w.o.sill||0), top=(it.elev||0)+it.h;
-      if((slide||top>sill+5) && (it.elev||0)<sill+w.o.height && overlap(P,w.P)){ add(it.id,'warn',slide?'발코니 문 앞을 막음':'창문을 가림'); break; } } }
+      if((slide||top>sill+5) && (it.elev||0)<sill+w.o.height && overlap(P,w.P)){ add(it.id,'warn',slide?'발코니 문 앞을 막음':'창문을 가림'); break; } }
+    for(const fx of Z.fix){ const s0=fx.o.sill||0, s1=s0+(fx.o.height||12), e0=it.elev||0, e1=e0+it.h;
+      if(e0<s1 && e1>s0 && overlap(P,fx.P)) add(it.id,'warn',(fx.o.type==='outlet'?'콘센트':'스위치')+'를 가림'); } }
   for(let i=0;i<polys.length;i++) for(let j=i+1;j<polys.length;j++){ const A=polys[i], Bq=polys[j]; if(isFlat(A.it)||isFlat(Bq.it)) continue;
     const a0=A.it.elev||0, a1=a0+A.it.h, b0=Bq.it.elev||0, b1=b0+Bq.it.h; if(Math.min(a1,b1)-Math.max(a0,b0)<=1) continue;
     if(overlap(A.P,Bq.P)){ add(A.it.id,'danger',josa(Bq.it.name,'과','와')+' 겹침'); add(Bq.it.id,'danger',josa(A.it.name,'과','와')+' 겹침'); } }
@@ -668,7 +684,7 @@ function updateMarkers(){
     box.renderOrder=10; box.position.copy(toScene(it.x,(it.elev||0)+Math.max(it.h,1)/2,it.z)); box.rotation.y=-(it.rot||0)*Math.PI/180; markerGroup.add(box);
     if(viewMode==='3d' && iss) addLabel(toScene(it.x,(it.elev||0)+it.h+12,it.z), iss[0].text+(iss.length>1?' 외 '+(iss.length-1)+'건':''), 'issue'+(bad?'':' warn')); }
   for(const o of R.openings){ const f=wallFrame(o.wall), [a,b]=openingSpan(o,f); if(b-a<=1) continue; const q=pt(f,(a+b)/2,20);
-    addLabel(toScene(q[0],0,q[1]), o.type==='door'?'방문':o.type==='slide'?'발코니 문':'창문', 'open'); }
+    addLabel(toScene(q[0],isFixture(o)?(o.sill||0):0,q[1]), OPEN_NAME(o), 'open'); }
   const it=selected();
   if(it){ const bb=bbox(corners(it)), cx=(bb.minX+bb.maxX)/2, cz=(bb.minZ+bb.maxZ)/2, y=0.8;
     const segs=[[[0,cz],[bb.minX,cz],bb.minX],[[bb.maxX,cz],[R.w,cz],R.w-bb.maxX],[[cx,0],[cx,bb.minZ],bb.minZ],[[cx,bb.maxZ],[cx,R.d],R.d-bb.maxZ]];
@@ -724,15 +740,25 @@ function constrain(it, nx, nz){ const R=state.room, bb=bbox(corners(it,0,0)), hx
   if(snapOn){ nx=Math.round((nx-hx)/5)*5+hx; nz=Math.round((nz-hz)/5)*5+hz; }
   if(2*hx<=R.w) nx=clamp(nx,hx,R.w-hx); if(2*hz<=R.d) nz=clamp(nz,hz,R.d-hz);
   return [Math.round(nx*10)/10, Math.round(nz*10)/10]; }
+function pickOpening(e){ setRay(e); const hit=ray.intersectObjects(openingMeshes,false)[0]; return hit?hit.object.userData.openingId:null; }
+// 문·창문 끌기: 바닥 위 포인터에서 가장 가까운 벽에 붙이고, 그 벽을 따라 5cm 단위로 옮긴다
+function moveOpeningTo(o, p){ const R=state.room, ds={n:p.z, s:R.d-p.z, w:p.x, e:R.w-p.x};
+  const side=Object.keys(ds).reduce((a,b)=>ds[a]<=ds[b]?a:b), L=(side==='n'||side==='s')?R.w:R.d, u=(side==='n'||side==='s')?p.x:p.z;
+  const pos=clamp(Math.round((u-o.width/2)/5)*5, 0, Math.max(0,L-o.width)); if(o.wall===side&&o.pos===pos) return false; o.wall=side; o.pos=pos; return true; }
 canvas.addEventListener('pointerdown', (e)=>{
   if(e.button!==0 && e.pointerType==='mouse') return;
   const id=pick(e); down={x:e.clientX,y:e.clientY,id};
+  if(!id){ const oid=pickOpening(e); if(oid){ down.id=oid; ctrlP.enabled=false; ctrlO.enabled=false; drag={opening:oid, moved:false, before:JSON.stringify(state)}; try{ canvas.setPointerCapture(e.pointerId); }catch(_){} return; } }
   if(id){ ctrlP.enabled=false; ctrlO.enabled=false; const it=state.items.find(i=>i.id===id); const p=floorAt(e,it.elev);
     if(selectedId!==id){ selectedId=id; renderPanel(); }
     drag={id, ox:p?it.x-p.x:0, oz:p?it.z-p.z:0, moved:false, before:JSON.stringify(state)}; try{ canvas.setPointerCapture(e.pointerId); }catch(_){} updateMarkers(); }
 });
 canvas.addEventListener('pointermove', (e)=>{
-  if(!drag){ if(e.pointerType==='mouse' && !e.buttons) canvas.style.cursor=pick(e)?'grab':''; return; }
+  if(!drag){ if(e.pointerType==='mouse' && !e.buttons) canvas.style.cursor=(pick(e)||pickOpening(e))?'grab':''; return; }
+  if(drag.opening){ const o=state.room.openings.find(x=>x.id===drag.opening); if(!o) return;
+    if(!drag.moved && Math.hypot(e.clientX-down.x,e.clientY-down.y)<4) return;
+    drag.moved=true; canvas.style.cursor='grabbing'; const p=floorAt(e,0); if(!p) return;
+    if(moveOpeningTo(o,p)){ buildRoom(); updateMarkers(); } return; }
   const it=state.items.find(i=>i.id===drag.id); if(!it) return;
   if(!drag.moved && Math.hypot(e.clientX-down.x,e.clientY-down.y)<4) return;
   drag.moved=true; canvas.style.cursor='grabbing'; const p=floorAt(e,it.elev); if(!p) return;
@@ -762,6 +788,35 @@ function findSpot(it){ const R=state.room, others=state.items.filter(o=>!isFlat(
   const [x,z]=constrain(it,R.w/2,R.d/2); return {x,z,rot:r0}; }
 function addItem(kind){ const def=getDef(kind); if(!def) return; const it={id:uid('i'),kind,name:def.name,w:def.w,d:def.d,h:def.h,x:0,z:0,rot:0,elev:0,color:def.color||'#b8a48c'};
   Object.assign(it, findSpot(it)); commit(()=>{ state.items.push(it); selectedId=it.id; }); toast(josa(it.name,'을','를')+' 방에 놓았습니다.'); }
+/* 문·창문 패널: 종류, 벽, 위치, 폭, 높이, 바닥에서(창문), 경첩(문)을 바로 고친다 */
+const OPEN_NAME = (o)=>({door:'방문',slide:'발코니 문',window:'창문',outlet:'콘센트',switch:'전등 스위치'})[o.type]||'창문';
+const OPEN_TYPES = [['door','문'],['window','창문'],['slide','발코니 문'],['outlet','콘센트'],['switch','전등 스위치']];
+function fixOpening(t){ if(t.type==='outlet'){ if(!(t.width>0)||t.width>40) t.width=12; if(!(t.height>0)||t.height>30) t.height=7; if(t.sill==null||t.sill>200) t.sill=30; }
+  if(t.type==='switch'){ if(!(t.width>0)||t.width>40) t.width=8; if(!(t.height>0)||t.height>30) t.height=12; if(t.sill==null||t.sill>200) t.sill=120; }
+  if((t.type==='door'||t.type==='window'||t.type==='slide') && t.width<40){ t.width = t.type==='door'?85:120; t.height = t.type==='window'?120:210; }
+  if(t.type==='slide') t.sill=0; if(t.type==='window'&&!(t.sill>0)) t.sill=90; if(t.type==='door'){ delete t.sill; if(!t.hinge) t.hinge='start'; } }
+function updOpening(id, patch){ commit(()=>{ const t=state.room.openings.find(x=>x.id===id); if(t){ Object.assign(t,patch); fixOpening(t); } },{room:true}); }
+function addOpening(type){ const R=state.room, o = type==='door'?{type:'door',width:85,height:210,hinge:'start'} : type==='slide'?{type:'slide',width:150,height:210,sill:0}
+    : type==='outlet'?{type:'outlet',width:12,height:7,sill:30} : type==='switch'?{type:'switch',width:8,height:12,sill:120} : {type:'window',width:120,height:120,sill:90};
+  o.id=uid('o'); o.wall='n'; o.pos=Math.max(0,Math.round((R.w-o.width)/2)); commit(()=>{ state.room.openings.push(o); },{room:true}); toast(OPEN_NAME(o)+'을 위쪽 벽 가운데에 넣었습니다. 끌어서 옮기세요.'); }
+function renderOpenings(){ const el=$('openingsSect'), R=state.room;
+  const sel=(id,label,val,opts,key,oid)=>{ const s=h('select',{class:'inp',id}); for(const [v,t] of opts){ const op=h('option',{value:v,text:t}); if(val===v) op.selected=true; s.append(op); }
+    s.addEventListener('change',()=>updOpening(oid,{[key]:s.value})); return h('label',{class:'field',for:id},h('span',{text:label}),s); };
+  const rows=R.openings.map((o,i)=>{ const along=o.wall==='n'||o.wall==='s';
+    return h('div',{class:'op-card'},
+      h('div',{class:'sect-head'}, h('b',{text:OPEN_NAME(o)+' · '+WALLS[o.wall]}), h('button',{type:'button',class:'btn btn-sm btn-quiet','aria-label':OPEN_NAME(o)+' 삭제',text:'삭제',onclick:()=>commit(()=>{ state.room.openings=state.room.openings.filter(x=>x.id!==o.id); },{room:true})})),
+      h('div',{class:'row2'}, sel('pT'+i,'종류',o.type,OPEN_TYPES,'type',o.id), sel('pW'+i,'벽',o.wall,Object.entries(WALLS),'wall',o.id)),
+      h('div',{class:'row3'},
+        numField('pP'+i,(along?'왼쪽':'위쪽')+' 끝에서 cm',o.pos,v=>updOpening(o.id,{pos:Math.max(0,Math.round(v))}),{min:'0'}),
+        numField('pWd'+i,'폭 cm',o.width,v=>updOpening(o.id,{width:clamp(Math.round(v),20,600)}),{min:'20'}),
+        numField('pH'+i,'높이 cm',o.height,v=>updOpening(o.id,{height:clamp(Math.round(v),20,R.h)}),{min:'20'})),
+      (o.type==='window'||isFixture(o)) ? numField('pS'+i,'바닥에서 cm',o.sill||0,v=>updOpening(o.id,{sill:clamp(Math.round(v),0,R.h-(o.height||12))}),{min:'0'})
+      : o.type==='door' ? sel('pG'+i,'경첩 위치',o.hinge||'start', along?[['start','왼쪽 끝'],['end','오른쪽 끝']]:[['start','위쪽 끝'],['end','아래쪽 끝']],'hinge',o.id) : null); });
+  el.replaceChildren(
+    h('div',{class:'sect-head'}, h('h2',{text:'문 · 창문'}), h('span',{class:'muted',style:'font-size:var(--fs-3)',text:'화면에서 끌어도 옮겨집니다'})),
+    ...(rows.length?rows:[h('p',{class:'muted',style:'margin:0',text:'문과 창문이 없습니다. 아래 버튼으로 추가하세요.'})]),
+    h('div',{class:'actions'}, h('button',{type:'button',class:'btn btn-sm',text:'문 추가',onclick:()=>addOpening('door')}), h('button',{type:'button',class:'btn btn-sm',text:'창문 추가',onclick:()=>addOpening('window')}), h('button',{type:'button',class:'btn btn-sm',text:'발코니 문 추가',onclick:()=>addOpening('slide')}),
+      h('button',{type:'button',class:'btn btn-sm',text:'콘센트 추가',onclick:()=>addOpening('outlet')}), h('button',{type:'button',class:'btn btn-sm',text:'스위치 추가',onclick:()=>addOpening('switch')}))); }
 function setRoomDim(k, v, lo, hi){ const nv=clamp(Math.round(v),lo,hi); if(state.room[k]===nv){ renderPanel(); return; } commit(()=>{ state.room[k]=nv; },{room:true}); fitCameras(); }
 function updateItem(id, patch){ commit(()=>{ const it=state.items.find(i=>i.id===id); if(it) Object.assign(it,patch); }); }
 function rotateBy(id, deg){ const it=state.items.find(i=>i.id===id); if(!it) return; let r=((it.rot||0)+deg)%360; if(r<0) r+=360;
@@ -782,7 +837,7 @@ function renderPanel(){
   const R=state.room, area=R.w*R.d/10000, onFloor=state.items.filter(i=>!isFlat(i)&&(i.elev||0)<1).reduce((s,i)=>s+i.w*i.d,0)/(R.w*R.d);
   const all=[]; for(const it of state.items){ const iss=issues.get(it.id); if(iss) for(const x of iss) all.push({it,...x}); }
   const sum=$('roomSummary'); const fill=(el,...k)=>el.replaceChildren(...k.filter(Boolean)); fill(sum,
-    h('div',{class:'sect-head'}, h('h2',{text:'방 치수'}), h('button',{type:'button',class:'btn btn-sm',onclick:openRoomDlg,text:'문·창문·바닥 바꾸기'})),
+    h('div',{class:'sect-head'}, h('h2',{text:'방 치수'}), h('button',{type:'button',class:'btn btn-sm',onclick:openRoomDlg,text:'바닥·벽 색'})),
     h('div',{class:'row3'},
       numField('sW','가로 cm',R.w,v=>setRoomDim('w',v,100,3000),{min:'100'}),
       numField('sD','세로 cm',R.d,v=>setRoomDim('d',v,100,3000),{min:'100'}),
@@ -795,7 +850,7 @@ function renderPanel(){
         icon(ICON_WARN), h('span',null, h('strong',{text:x.it.name}), ' · ', x.text)))))
       : state.items.length ? h('p',{class:'ok-line'}, icon(ICON_OK), h('span',{text:'겹치거나 문·창문을 막는 가구가 없습니다.'})) : null
   );
-  renderPlanCard();
+  renderPlanCard(); renderOpenings();
   const sel=$('selection'), it=selected(); $('panel').classList.toggle('has-sel', !!it);
   if(!it){ sel.replaceChildren(
       h('h2',{text:'선택한 가구'}),
@@ -863,19 +918,19 @@ function renderRoomDlg(){ const d=draft, body=$('roomDlgBody');
       h('button',{type:'button',class:'btn btn-sm',text:'발코니 문 추가',onclick:()=>{ d.openings.push({id:uid('o'),type:'slide',wall:'s',pos:10,width:150,height:210,sill:0}); renderRoomDlg(); }}))),
     d.openings.length ? h('div',{class:'op-list'}, d.openings.map((o,i)=>{ const along=(o.wall==='n'||o.wall==='s'), ends=along?[['start','왼쪽 끝'],['end','오른쪽 끝']]:[['start','위쪽 끝'],['end','아래쪽 끝']];
       return h('div',{class:'op'},
-        dlgSel('oT'+i,'종류',o,'type',[['door','문'],['window','창문'],['slide','발코니 문(유리)']],true),
+        dlgSel('oT'+i,'종류',o,'type',OPEN_TYPES,true),
         dlgSel('oW'+i,'벽',o,'wall',Object.entries(WALLS),true),
         dlgNum('oP'+i,(along?'왼쪽':'위쪽')+' 모서리에서 cm',o,'pos',{min:'0'}),
         dlgNum('oWd'+i,'폭 cm',o,'width',{min:'20'}),
         dlgNum('oH'+i,'높이 cm',o,'height',{min:'20'}),
-        o.type==='window' ? dlgNum('oS'+i,'바닥에서 cm',o,'sill',{min:'0'}) : o.type==='door' ? dlgSel('oG'+i,'경첩 위치',o,'hinge',ends) : null,
+        (o.type==='window'||isFixture(o)) ? dlgNum('oS'+i,'바닥에서 cm',o,'sill',{min:'0'}) : o.type==='door' ? dlgSel('oG'+i,'경첩 위치',o,'hinge',ends) : null,
         h('button',{type:'button',class:'btn btn-danger',text:'삭제',onclick:()=>{ d.openings.splice(i,1); renderRoomDlg(); }})); }))
       : h('p',{class:'muted',style:'margin:0',text:'문과 창문이 없습니다. 위 버튼으로 추가하세요.'})
   ); }
 $('roomApply').addEventListener('click',()=>{ const d=draft, err=$('roomDlgErr');
   if(!(d.w>=100&&d.w<=3000&&d.d>=100&&d.d<=3000)){ err.textContent='가로·세로는 100~3000cm 사이로 적어 주세요.'; err.hidden=false; return; }
   if(!(d.h>=180&&d.h<=600)){ err.textContent='천장 높이는 180~600cm 사이로 적어 주세요.'; err.hidden=false; return; }
-  for(const o of d.openings){ if(!(o.width>0&&o.height>0&&o.pos>=0)){ err.textContent='문·창문의 위치, 폭, 높이를 확인해 주세요.'; err.hidden=false; return; } if(o.type==='window'&&!(o.sill>0)) o.sill=90; if(o.type==='slide') o.sill=0; if(o.type==='door') delete o.sill; if(o.type==='door'&&!o.hinge) o.hinge='start'; }
+  for(const o of d.openings){ if(!(o.width>0&&o.height>0&&o.pos>=0)){ err.textContent='문·창문의 위치, 폭, 높이를 확인해 주세요.'; err.hidden=false; return; } fixOpening(o); }
   const nd=clone(d); closeRoomDlg(); commit(()=>{ state.room=nd; },{room:true}); fitCameras(); });
 $('roomCancel').addEventListener('click',closeRoomDlg);
 $('roomDlg').addEventListener('click',(e)=>{ if(e.target===$('roomDlg')) closeRoomDlg(); });
